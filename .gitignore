@@ -1,0 +1,21 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Kiro artifacts
+.kiro-out/
+*.kiro.log
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Build / deps
+node_modules/
+__pycache__/
+*.pyc
+dist/
+build/
