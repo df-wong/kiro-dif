@@ -13,11 +13,15 @@ permissions:
   contents: read
   pull-requests: write  # needed to post the review as a comment
 
+# Avoid stacking reviews: cancel an in-flight run if the PR is updated again.
+concurrency:
+  group: kiro-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   review:
     runs-on: ubuntu-latest
-    # Skip if the secret isn't configured yet (e.g. on forks) so the workflow
-    # doesn't fail loudly.
+    # Skip for PRs from forks (where the secret isn't available anyway).
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
 
     steps:
@@ -26,78 +30,75 @@ jobs:
         with:
           fetch-depth: 0  # full history so we can diff against the base
 
-      - name: Install Kiro CLI
-        run: |
-          curl -fsSL https://cli.kiro.dev/install.sh | sh
-          echo "$HOME/.kiro/bin" >> "$GITHUB_PATH"
-
-      - name: Verify Kiro CLI
-        run: kiro --version
-
-      - name: Compute PR diff
-        id: diff
-        run: |
-          BASE="origin/${{ github.event.pull_request.base.ref }}"
-          git fetch origin "${{ github.event.pull_request.base.ref }}" --depth=1 || true
-          DIFF_FILE="$(mktemp)"
-          git diff "$BASE...HEAD" > "$DIFF_FILE"
-          echo "file=$DIFF_FILE" >> "$GITHUB_OUTPUT"
-          echo "Diff size: $(wc -c < "$DIFF_FILE") bytes"
-
-      - name: Run Kiro review
-        id: review
+      - name: Check API key
+        id: key
         env:
           KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
         run: |
           if [ -z "${KIRO_API_KEY:-}" ]; then
-            echo "KIRO_API_KEY secret is not set; skipping review." >&2
-            echo "skipped=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "KIRO_API_KEY secret is not set; skipping review."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-          DIFF_CONTENT="$(cat "${{ steps.diff.outputs.file }}")"
-          if [ -z "$DIFF_CONTENT" ]; then
-            echo "Empty diff, nothing to review."
-            echo "skipped=true" >> "$GITHUB_OUTPUT"
-            exit 0
+      - name: Install Kiro CLI
+        if: steps.key.outputs.skip != 'true'
+        run: ./scripts/install-kiro.sh
+
+      - name: Ensure Kiro is on PATH
+        if: steps.key.outputs.skip != 'true'
+        run: |
+          # Discover the install location instead of hardcoding it.
+          for d in "$HOME/.kiro/bin" "$HOME/.local/bin" /usr/local/bin; do
+            if [ -x "$d/kiro" ]; then
+              echo "$d" >> "$GITHUB_PATH"
+              echo "Found kiro at $d"
+              break
+            fi
+          done
+          command -v kiro >/dev/null 2>&1 || {
+            echo "::error::kiro CLI not found after install" >&2
+            exit 1
+          }
+          kiro --version
+
+      - name: Run Kiro review
+        id: review
+        if: steps.key.outputs.skip != 'true'
+        env:
+          KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
+        run: |
+          set -euo pipefail
+          OUT="$(mktemp)"
+          BASE="origin/${{ github.event.pull_request.base.ref }}"
+
+          # Make sure the script's output is what we capture, even if Kiro
+          # itself writes something unexpected to stderr.
+          if ./scripts/review-diff.sh "${BASE}...HEAD" > "$OUT" 2> >(tee -a kiro-err.log >&2); then
+            echo "file=$OUT" >> "$GITHUB_OUTPUT"
+            echo "ok=true"   >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false"  >> "$GITHUB_OUTPUT"
+            echo "::warning::Kiro review failed; see stderr log above."
           fi
-
-          PROMPT=$(cat <<'EOF'
-          You are a senior code reviewer. Review the following diff and produce:
-
-          1. A 2-3 sentence summary of what the change does.
-          2. A bullet list of issues grouped by severity (Blocker, Major, Minor, Nit).
-             For each issue include: file:line, the problem, why it matters, a fix.
-          3. A short "LGTM checklist" of things the author should still verify.
-
-          Omit empty severity groups. Be concise and actionable.
-
-          Diff:
-          EOF
-          )
-          FULL_PROMPT="$PROMPT
-
-          \`\`\`diff
-          $DIFF_CONTENT
-          \`\`\`"
-
-          OUT_FILE="$(mktemp)"
-          kiro chat \
-            --no-interactive \
-            --trust-all-tools \
-            "$FULL_PROMPT" > "$OUT_FILE"
-
-          echo "file=$OUT_FILE" >> "$GITHUB_OUTPUT"
 
       - name: Post review as PR comment
-        if: steps.review.outputs.skipped != 'true'
+        if: steps.review.outputs.ok == 'true'
         uses: actions/github-script@v7
+        env:
+          REVIEW_FILE: ${{ steps.review.outputs.file }}
         with:
           script: |
             const fs = require('fs');
+            const raw = fs.readFileSync(process.env.REVIEW_FILE, 'utf8').trim();
+            if (!raw) {
+              core.info('Empty review output; nothing to post.');
+              return;
+            }
             const body =
               '### Kiro AI review\n\n' +
-              fs.readFileSync('${{ steps.review.outputs.file }}', 'utf8') +
+              raw +
               '\n\n<sub>Generated by Kiro CLI in headless mode. Not a replacement for human review.</sub>';
             await github.rest.issues.createComment({
               owner: context.repo.owner,

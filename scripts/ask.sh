@@ -13,4 +13,6 @@ if [[ $# -eq 0 ]]; then
   exit 1
 fi
 
-kiro_run "$*"
+# Join all args with a single space so quoted multi-word prompts survive.
+prompt="$*"
+kiro_run "$prompt"

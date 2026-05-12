@@ -13,7 +13,9 @@ ordered from "I could ship this tomorrow" to "weekend project".
    [`.github/workflows/kiro-pr-review.yml`](./.github/workflows/kiro-pr-review.yml).
    Posts a senior-reviewer-style comment on every PR.
 2. **Pre-commit hook** that runs `scripts/write-commit.sh` and suggests a
-   Conventional Commit message from your staged diff.
+   Conventional Commit message from your staged diff. Already wired up —
+   install with `make hook` (see
+   [`scripts/pre-commit-hook.sh`](./scripts/pre-commit-hook.sh)).
 3. **`git blame` explainer** — pipe `git log -L :func:file` into Kiro and ask
    "why did this code become what it is?"
 4. **Docstring filler** — walk every function missing a docstring, ask Kiro
@@ -86,8 +88,8 @@ ordered from "I could ship this tomorrow" to "weekend project".
 
 ## Design tips when you build your own
 
-- **Keep prompts in files** (or heredocs), not scattered in code. You'll
-  tune them more than you expect.
+- **Keep prompts in files**, not scattered in code — see [`prompts/`](./prompts).
+  You'll tune them more than you expect.
 - **Be explicit about output shape.** "Return only a fenced code block" or
   "Return JSON with keys X, Y" saves a lot of post-processing.
 - **Narrow `--trust-tools`** for anything that runs unattended. Granting

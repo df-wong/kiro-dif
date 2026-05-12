@@ -3,8 +3,7 @@
 #   ./scripts/explain-failure.sh path/to/ci.log
 #   some-command 2>&1 | ./scripts/explain-failure.sh -
 #
-# Reads a build / test / CI log, asks Kiro to find the root cause and propose
-# a concrete fix.
+# Reads a build/test/CI log, asks Kiro for the root cause and a concrete fix.
 
 set -euo pipefail
 # shellcheck source=./_lib.sh
@@ -16,32 +15,24 @@ if [[ -z "$SRC" ]]; then
   exit 1
 fi
 
+# Logs are often much larger than diffs, so use a tighter clip.
+LOG_MAX=20000
+
 if [[ "$SRC" == "-" ]]; then
-  LOG="$(cat)"
+  LOG="$(kiro_clip "$LOG_MAX")"   # read from stdin
+elif [[ -r "$SRC" ]]; then
+  # -r also accepts process substitution (/dev/fd/*), named pipes, etc.
+  LOG="$(kiro_clip "$LOG_MAX" < "$SRC")"
 else
-  LOG="$(cat "$SRC")"
+  echo "File not readable: $SRC" >&2
+  exit 1
 fi
 
-# Truncate: LLMs do not need the whole 200MB log.
-LOG="$(printf '%s' "$LOG" | tail -c 20000)"
-
-PROMPT=$(cat <<EOF
-You are an SRE + build engineer. The following is the tail of a failing
-build/test/CI log. Do three things:
-
-1. Identify the single most likely root cause in one sentence.
-2. List the exact error signatures that support that conclusion (quote the log).
-3. Propose a concrete fix: the file(s) or config to change, and a code/config
-   patch if possible.
-
-If the log contains multiple independent failures, handle them separately.
-
-Log:
+TEMPLATE="$(kiro_build_prompt "$(dirname "$0")/../prompts/explain-failure.md")"
+PROMPT="${TEMPLATE}
 
 \`\`\`
-$LOG
-\`\`\`
-EOF
-)
+${LOG}
+\`\`\`"
 
 kiro_run "$PROMPT"

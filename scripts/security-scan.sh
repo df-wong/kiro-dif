@@ -15,8 +15,8 @@ if [[ ! -e "$TARGET" ]]; then
 fi
 
 PROMPT=$(cat <<EOF
-You are an application security engineer. Review the code under \`$TARGET\`
-and look specifically for:
+You are an application security engineer. Use your filesystem tools to review
+the code under \`$TARGET\` and look specifically for:
 
 - Injection risks (SQL, command, template, XSS).
 - Hardcoded secrets, credentials, or tokens.
@@ -32,7 +32,8 @@ Output format:
 - End with a short "Looked safe" list of the files you inspected that had no
   findings.
 
-Be terse. Skip issues you are not reasonably confident about.
+Be terse. Skip issues you are not reasonably confident about. Ignore test
+fixtures and example-only files.
 EOF
 )
 
