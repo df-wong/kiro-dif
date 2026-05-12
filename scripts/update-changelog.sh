@@ -15,23 +15,40 @@ if [[ -z "$RANGE" ]]; then
   if [[ -n "$LAST_TAG" ]]; then
     RANGE="${LAST_TAG}..HEAD"
   else
-    RANGE="HEAD~20..HEAD"
+    # No tags yet. Use up to the last 20 commits, but don't blow up on small
+    # repos that have fewer than 20.
+    COMMIT_COUNT="$(git rev-list --count HEAD 2>/dev/null || echo 0)"
+    if (( COMMIT_COUNT > 20 )); then
+      RANGE="HEAD~20..HEAD"
+    else
+      RANGE=""  # git log with no range => all history
+    fi
   fi
 fi
 
-LOG="$(git log --no-merges --pretty=format:'- %s (%h) by %an' "$RANGE")"
+if [[ -n "$RANGE" ]]; then
+  LOG="$(git log --no-merges --pretty=format:'- %s (%h) by %an' "$RANGE")"
+else
+  LOG="$(git log --no-merges --pretty=format:'- %s (%h) by %an')"
+fi
+
 if [[ -z "$LOG" ]]; then
-  echo "No commits in range: $RANGE" >&2
+  echo "No commits found for range: ${RANGE:-<all history>}" >&2
   exit 0
 fi
 
 PROMPT=$(cat <<EOF
 Given the following raw commit list, produce a Keep-a-Changelog entry for the
-next release. Sections to use (omit empty ones): Added, Changed, Deprecated,
-Removed, Fixed, Security. Be concise and user-facing: rewrite terse commit
-subjects into clear release-note bullets.
+next release. Use these sections (omit empty ones):
+Added, Changed, Deprecated, Removed, Fixed, Security.
 
-Commits in range \`$RANGE\`:
+Style:
+- Concise and user-facing. Rewrite terse commit subjects into clear bullets.
+- Group related commits into a single bullet.
+- Do not include commit hashes or authors.
+- Begin with a top-level heading: "## [Unreleased] - YYYY-MM-DD" (today's date).
+
+Commits in range \`${RANGE:-all history}\`:
 
 $LOG
 EOF

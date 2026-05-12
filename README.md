@@ -5,33 +5,34 @@ A starter repository that shows **how to authenticate with the Kiro AI API key**
 useful automation: code reviews, test generation, security scans, changelog
 writers, CI failure triagers, and more.
 
-This repo is meant to be **forked, copied, or used as a reference** — all
-examples are minimal, readable shell scripts and a GitHub Actions workflow.
+Fork it, copy it, or use it as a reference — every example is a short shell
+script plus an externalized prompt file. A GitHub Actions workflow shows the
+same pattern running in CI.
 
-> Want ideas first? Jump to [**IDEAS.md**](./IDEAS.md) for 20+ ways to put
+> Want ideas first? Jump to [**IDEAS.md**](./IDEAS.md) for 25+ ways to put
 > your Kiro API key to work.
 
 ---
 
 ## What is the Kiro API key?
 
-The Kiro CLI normally authenticates via a browser login flow. In **headless
-mode** (Kiro CLI 2.0+) you can instead set a single environment variable,
-`KIRO_API_KEY`, and run the CLI programmatically — in CI/CD pipelines,
-cron jobs, Lambdas, Docker containers, or any environment without a browser.
+The Kiro CLI normally authenticates via a browser login. In **headless mode**
+(Kiro CLI 2.0+) you set a single environment variable, `KIRO_API_KEY`, and
+run the CLI programmatically — in CI/CD pipelines, cron jobs, Lambdas, Docker
+containers, or anywhere without a browser.
 
 Key facts (from the [official docs](https://kiro.dev/docs/cli/headless/)):
 
-- Authentication is a single env var: `KIRO_API_KEY`.
+- Auth is a single env var: `KIRO_API_KEY`.
 - Add `--no-interactive` to run a single prompt end-to-end and exit.
-- Use `--trust-all-tools` or `--trust-tools <list>` to pre-approve tools
-  (file edits, shell, MCP tools) so the run does not block on prompts.
-- API keys are created from the Kiro web portal under your account /
-  enterprise governance page.
+- Use `--trust-all-tools` **or** `--trust-tools <comma-list>` to pre-approve
+  tools (filesystem, shell, MCP). In production prefer the narrower list.
+- API keys are created in the Kiro web portal (Account → API keys, or
+  Enterprise → Governance → API keys).
 
-Security note: treat `KIRO_API_KEY` like any other secret — never commit it,
-prefer short-lived keys, and scope your runs by only trusting the tools you
-actually need.
+> ⚠️ **Security:** `KIRO_API_KEY` is a secret — never commit it. Prefer
+> short-lived keys. Prefer `--trust-tools` over `--trust-all-tools` in any
+> environment where the prompt or the repo is not fully trusted.
 
 ---
 
@@ -39,55 +40,60 @@ actually need.
 
 ```
 .
-├── README.md               # you are here
-├── IDEAS.md                # 20+ automation ideas
-├── .env.example            # template for local secrets
+├── README.md
+├── IDEAS.md                         # 25+ automation ideas
+├── Makefile                         # friendly wrapper: make review, make commit, ...
+├── .env.example                     # template for local secrets
 ├── .gitignore
+├── prompts/                         # prompt templates, tune these freely
+│   ├── review-diff.md
+│   ├── write-commit.md
+│   └── explain-failure.md
 ├── scripts/
-│   ├── ask.sh              # minimal "hello world" call
-│   ├── review-diff.sh      # AI code review of staged / PR diff
-│   ├── generate-tests.sh   # generate unit tests for a file
-│   ├── explain-failure.sh  # paste a CI log, get a fix plan
-│   ├── write-commit.sh     # generate a Conventional Commit message
-│   ├── update-changelog.sh # append a changelog entry from recent commits
-│   └── security-scan.sh    # LLM-assisted security pass over a path
-└── .github/
-    └── workflows/
-        └── kiro-pr-review.yml   # auto-review every pull request
+│   ├── _lib.sh                      # shared helpers (kiro_run, kiro_clip, ...)
+│   ├── install-kiro.sh              # one-shot installer with PATH discovery
+│   ├── ask.sh                       # minimal "hello world" call
+│   ├── review-diff.sh               # AI code review of a diff or range
+│   ├── generate-tests.sh            # generate unit tests for a file
+│   ├── explain-failure.sh           # paste a CI log, get a root-cause + fix
+│   ├── write-commit.sh              # Conventional Commit from staged diff
+│   ├── update-changelog.sh          # Keep-a-Changelog entry from git history
+│   ├── security-scan.sh             # LLM-assisted security pass over a path
+│   └── pre-commit-hook.sh           # example prepare-commit-msg Git hook
+└── .github/workflows/
+    ├── kiro-pr-review.yml           # auto-review every pull request
+    └── shellcheck.yml               # lint our own shell scripts
 ```
 
 ---
 
 ## Prerequisites
 
-1. **Install Kiro CLI** — follow
-   [kiro.dev/docs/cli/installation](https://kiro.dev/docs/cli/installation/).
-   macOS / Linux:
+1. **Install Kiro CLI** — either via our helper or the upstream installer:
    ```bash
-   curl -fsSL https://cli.kiro.dev/install.sh | sh
+   ./scripts/install-kiro.sh
+   # or: curl -fsSL https://cli.kiro.dev/install.sh | sh
    ```
-2. **Generate an API key** in the Kiro portal (enterprise governance → API
-   keys, or your account settings).
-3. **Export the key** in your shell:
+   Windows users: `irm 'https://cli.kiro.dev/install.ps1' | iex`.
+2. **Generate an API key** in the Kiro portal.
+3. **Export the key** (or put it in `.env`):
    ```bash
-   export KIRO_API_KEY="kiro_sk_..."
+   cp .env.example .env
+   $EDITOR .env      # paste your KIRO_API_KEY
+   set -a; source .env; set +a
    ```
-   …or copy `.env.example` to `.env` and `source .env`.
 
-Verify:
+Verify everything works in one shot:
 
 ```bash
-kiro --version
-kiro chat --no-interactive --trust-all-tools "Say hi in one short sentence."
+make check      # prints "pong" if your key + CLI are configured
 ```
-
-If that prints a response, your key is working.
 
 ---
 
 ## The one command you need to know
 
-Every example in this repo is a thin wrapper around the same call:
+Every script in this repo is a thin wrapper around the same CLI call:
 
 ```bash
 kiro chat \
@@ -98,52 +104,64 @@ kiro chat \
 
 - `--no-interactive`: run the prompt once, print output, exit.
 - `--trust-all-tools`: let Kiro read/write files and run shell commands
-  without asking. Use `--trust-tools fs_read,fs_write` (etc.) in production
-  to keep the blast radius small.
+  without prompting. Swap for `--trust-tools fs_read,fs_write` (etc.) to
+  scope tool access. [See the permissions docs](https://kiro.dev/docs/cli/chat/permissions/).
 
 Content was rephrased for compliance with licensing restrictions. See the
-[official headless mode docs](https://kiro.dev/docs/cli/headless/) for the
+[headless mode docs](https://kiro.dev/docs/cli/headless/) for the
 authoritative reference.
 
 ---
 
-## Quick start — run the examples
+## Quick start — Makefile targets
 
 ```bash
-# 1. clone and enter
-git clone https://github.com/df-wong/kiro-dif.git
-cd kiro-dif
-
-# 2. set your key
-cp .env.example .env
-$EDITOR .env        # paste your KIRO_API_KEY
-set -a; source .env; set +a
-
-# 3. try the hello-world
-./scripts/ask.sh "Explain what this repo does in 2 bullet points."
-
-# 4. ask Kiro to review your current staged diff
-git add -p
-./scripts/review-diff.sh
-
-# 5. generate tests for a file
-./scripts/generate-tests.sh path/to/file.py
-
-# 6. turn a failing CI log into a fix plan
-./scripts/explain-failure.sh ci.log
+make help                            # list every target
+make check                           # smoke-test your key
+make ask Q="Explain this repo"       # one-shot question
+make review                          # review staged changes
+make review RANGE=origin/main...HEAD # review a branch vs main
+make test-gen FILE=src/foo.py        # generate tests for one file
+make explain LOG=ci.log              # root-cause a failing log
+make commit                          # Conventional Commit from staged diff
+make changelog                       # draft a changelog entry
+make scan DIR=src/                   # security scan a path
+make hook                            # install the prepare-commit-msg hook
 ```
 
-All scripts are ~20 lines of bash — open them up and tweak the prompts to fit
-your team.
+Or call the scripts directly — they're identical under the hood.
+
+---
+
+## Features you get "for free"
+
+The helpers in `scripts/_lib.sh` add a few things on top of raw `kiro chat`:
+
+- **Automatic `.env` loading** at the repo root.
+- **Clear errors** if `KIRO_API_KEY` or the `kiro` binary are missing.
+- **`kiro_clip`** — trims giant diffs/logs to a safe size (default 80KB) and
+  appends a truncation note, so you never blow past the OS argv limit.
+- **`kiro_run_stdin`** — pipes huge prompts through stdin instead of argv.
+- **`KIRO_MODEL` support** — set once in `.env`, used by every script.
+- **Output collision-safe** — `generate-tests.sh` hashes the source path so
+  two files with the same basename don't overwrite each other.
+- **Diff noise excluded** — `review-diff.sh` skips lockfiles and minified
+  output by default.
 
 ---
 
 ## Using it in CI (GitHub Actions)
 
 See [`.github/workflows/kiro-pr-review.yml`](./.github/workflows/kiro-pr-review.yml).
-It installs the Kiro CLI, authenticates with the `KIRO_API_KEY` repository
-secret, runs an AI review against the PR diff, and posts the result as a PR
-comment.
+It:
+
+1. Checks out the PR with full history.
+2. Skips gracefully if the secret isn't set (e.g. on PRs from forks).
+3. Installs the Kiro CLI using the same `install-kiro.sh` as local dev.
+4. Discovers the install path instead of hardcoding it.
+5. Runs `scripts/review-diff.sh origin/<base>...HEAD` in headless mode.
+6. Posts the review as a PR comment with `github-script`.
+7. Cancels in-flight runs when a new commit lands on the PR (`concurrency`).
 
 Add your key as a GitHub Actions secret:
 
@@ -153,15 +171,24 @@ Add your key as a GitHub Actions secret:
 
 ---
 
+## Tuning the prompts
+
+Prompt text lives in [`prompts/*.md`](./prompts) — edit them freely. They
+ship with deliberately conservative defaults ("only real problems",
+"be terse") that tend to produce higher-signal output than "review this
+code".
+
+---
+
 ## Ideas for what to build
 
-See [**IDEAS.md**](./IDEAS.md) for a long list. Highlights:
+See [**IDEAS.md**](./IDEAS.md). Highlights:
 
 - **PR co-reviewer** that flags risky changes before a human looks.
 - **Flaky-test detective** that re-runs and root-causes failures overnight.
 - **Docs bot** that keeps your README in sync with code.
 - **Incident responder** that reads a Sentry alert and proposes a patch.
-- **Codebase Q&A chatbot** for onboarding new engineers.
+- **Codebase Q&A** for onboarding new engineers.
 - **Migration worker** that mass-rewrites imports / API calls across a repo.
 
 ---
